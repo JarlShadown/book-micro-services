@@ -1,0 +1,149 @@
+services:
+  # API Gateway - Single entry point for all requests
+  gateway:
+    build: ./gateway
+    container_name: api-gateway
+    ports:
+      - "8080:8080"  # Only gateway is exposed externally
+    environment:
+      - PORT=8080
+      - NODE_ENV=development
+      - CORS_ORIGIN=*
+      - AUTH_SERVICE_URL=http://auth-backend:3001
+      - BOOKS_SERVICE_URL=http://books-backend:3000
+      - RATE_LIMIT_WINDOW_MS=900000
+      - RATE_LIMIT_MAX_REQUESTS=100
+      - HELMET_ENABLED=true
+    volumes:
+      - ./gateway/src:/app/src
+      - ./gateway/.env:/app/.env
+      # Don't mount node_modules - let Docker use its own compiled binaries
+    working_dir: /app
+    command: ["npm", "run", "dev"]
+    depends_on:
+      auth-backend:
+        condition: service_started
+      books-backend:
+        condition: service_started
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Books Backend Service
+  books-backend:
+    build: ./books-backend
+    container_name: books-backend
+    expose:
+      - "3000"  # Only exposed to internal network, not to host
+    environment:
+      - PORT=3000
+      - NODE_ENV=development
+      - CORS_ORIGIN=*
+      - DB_HOST=postgres-books
+      - DB_PORT=5432
+      - DB_NAME=postgres
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+    volumes:
+      - ./books-backend/src:/app/src
+      - ./books-backend/migrations:/app/migrations
+      - ./books-backend/.env:/app/.env
+      # Don't mount node_modules - let Docker use its own compiled binaries
+    working_dir: /app
+    command: ["npm", "run", "dev"]
+    depends_on:
+      postgres-books:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Auth Backend Service
+  auth-backend:
+    build: ./auth-backend
+    container_name: auth-backend
+    expose:
+      - "3001"  # Only exposed to internal network, not to host
+    environment:
+      - PORT=3001
+      - NODE_ENV=development
+      - CORS_ORIGIN=*
+      - DB_HOST=postgres-users
+      - DB_PORT=5432
+      - DB_NAME=postgres
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - JWT_SECRET=your-super-secret-jwt-key-change-in-production-12345678
+      - JWT_EXPIRES_IN=24h
+      - JWT_REFRESH_SECRET=your-super-secret-refresh-key-change-in-production-87654321
+      - JWT_REFRESH_EXPIRES_IN=7d
+    volumes:
+      - ./auth-backend/src:/app/src
+      - ./auth-backend/migrations:/app/migrations
+      - ./auth-backend/.env:/app/.env
+      # Don't mount node_modules - let Docker use its own compiled binaries
+    working_dir: /app
+    command: ["npm", "run", "dev"]
+    depends_on:
+      postgres-users:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+  
+  # PostgreSQL for Books Service
+  postgres-books:
+    image: postgres:16-alpine
+    container_name: postgres-books
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=postgres
+    ports:
+      - "5432:5432"  # Exposed for local development and migrations
+    volumes:
+      - postgres-books-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - app-network
+    restart: unless-stopped
+  
+  # PostgreSQL for Auth Service
+  postgres-users:
+    image: postgres:16-alpine
+    container_name: postgres-users
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=postgres
+    ports:
+      - "5433:5432"  # Exposed for local development and migrations
+    volumes:
+      - postgres-users-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - app-network
+    restart: unless-stopped
+
+# Named volumes for data persistence
+volumes:
+  postgres-books-data:
+    driver: local
+  postgres-users-data:
+    driver: local
+
+# Network for service communication
+networks:
+  app-network:
+    driver: bridge
+    name: microservices-network
